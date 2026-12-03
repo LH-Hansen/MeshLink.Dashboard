@@ -1,0 +1,89 @@
+﻿@using System.Text.Json
+@using MeshLink.Dashboard.Models
+
+<div class="device-card">
+    <div class="device-header">
+        <div>
+            <h5>@Device.Name</h5>
+            <small class="text-muted">
+                @Device.Model · @Device.FirmwareVersion
+            </small>
+        </div>
+
+        <div class="d-flex align-items-center gap-2">
+
+            <span class="badge @StatusClass">
+                @Status
+            </span>
+
+            <button class="btn btn-sm btn-outline-secondary"
+                    @onclick="() => showSettings = !showSettings">
+                Settings
+            </button>
+
+        </div>
+    </div>
+
+    <hr />
+
+    @foreach (var capability in Device.Capabilities)
+    {
+        <CapabilityControl @key="capability.Key"
+                           DeviceId="@Device.Id"
+                           Capability="@capability"
+                           Value="@GetValue(capability.Key)"
+                           IsOnline="@(Online == true)"
+                           OnChanged="@OnChanged" />
+    }
+
+    <div class="text-muted small mt-3">
+        Last seen: @(State?.LastSeen?.ToString("g") ?? "Unknown")
+        @if (showSettings)
+        {
+            <DeviceSettings Device="@Device"
+                            OnChanged="@OnChanged"
+                            OnClose="@(() => showSettings = false)" />
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public Device Device { get; set; } = default!;
+
+    [Parameter]
+    public DeviceState? State { get; set; }
+
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private bool showSettings = false;
+
+    private bool? Online =>
+        State == null ? Device.IsOnline : State.Online;
+
+    private string Status => Online switch
+    {
+        true => "Online",
+        false => "Offline",
+        null => "Unknown"
+    };
+
+    private string StatusClass => Online switch
+    {
+        true => "bg-success",
+        false => "bg-danger",
+        null => "bg-secondary"
+    };
+
+    private JsonElement GetValue(string key)
+    {
+        if (State != null &&
+            State.State.TryGetValue(key, out var value))
+        {
+            return value;
+        }
+
+        return default;
+    }
+}

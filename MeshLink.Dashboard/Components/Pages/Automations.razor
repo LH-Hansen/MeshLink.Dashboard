@@ -1,0 +1,260 @@
+﻿@page "/automations"
+@rendermode InteractiveServer
+
+@using MeshLink.Dashboard.Models
+@using MeshLink.Dashboard.Services
+@using MeshLink.Dashboard.Components.Automations
+
+@inject MeshLinkService MeshLink
+
+<PageTitle>Automations</PageTitle>
+
+<div class="d-flex justify-content-between
+            align-items-center mb-4">
+
+    <h1>Automations</h1>
+
+    <div class="d-flex gap-2">
+        <button class="btn btn-outline-secondary"
+                disabled="@busy"
+                @onclick="LoadAsync">
+            Refresh
+        </button>
+
+        <button class="btn btn-primary"
+                disabled="@busy"
+                @onclick="CreateRule">
+            Create automation
+        </button>
+    </div>
+</div>
+
+@if (error != null)
+{
+    <div class="alert alert-danger">@error</div>
+}
+
+@if (showEditor)
+{
+    <AutomationEditor
+        @key="editorKey"
+        Devices="@devices"
+        Rule="@editingRule"
+        OnSaved="@EditorSaved"
+        OnCancel="@CloseEditor" />
+}
+
+@if (rules.Count == 0)
+{
+    <p class="text-muted">No automations registered.</p>
+}
+
+@foreach (var rule in rules)
+{
+    <div class="card p-3 mb-3" @key="rule.Id">
+
+        <div class="d-flex justify-content-between">
+            <h5>@rule.Name</h5>
+
+            <span class="badge @(rule.Enabled
+                ? "bg-success"
+                : "bg-secondary")">
+
+                @(rule.Enabled ? "Enabled" : "Disabled")
+            </span>
+        </div>
+
+        <hr />
+
+        <p>
+            <strong>When:</strong>
+            @GetDeviceName(rule.TriggerDeviceId)
+            · @rule.TriggerCapability
+            @OperatorLabel(rule.Operator)
+            @rule.CompareValue
+        </p>
+
+        <p>
+            <strong>Then:</strong>
+            @GetDeviceName(rule.ActionDeviceId)
+            · @rule.ActionCapability
+            = @rule.ActionValue
+        </p>
+
+        <p class="text-muted small">
+            Last executed:
+            @(rule.LastTriggeredAt?.ToLocalTime().ToString("g")
+                ?? "Never")
+        </p>
+
+        <div class="d-flex gap-2">
+
+            <button class="btn btn-outline-primary"
+                    disabled="@busy"
+                    @onclick="() => EditRule(rule)">
+                Edit
+            </button>
+
+            <button class="btn btn-outline-secondary"
+                    disabled="@busy"
+                    @onclick="() => ToggleRule(rule)">
+                @(rule.Enabled ? "Disable" : "Enable")
+            </button>
+
+            @if (confirmDelete == rule.Id)
+            {
+                <button class="btn btn-danger"
+                        disabled="@busy"
+                        @onclick="() => DeleteRule(rule.Id)">
+                    Confirm deletion
+                </button>
+
+                <button class="btn btn-secondary"
+                        @onclick="() => confirmDelete = null">
+                    Cancel
+                </button>
+            }
+            else
+            {
+                <button class="btn btn-outline-danger"
+                        disabled="@busy"
+                        @onclick="() => confirmDelete = rule.Id">
+                    Delete
+                </button>
+            }
+
+        </div>
+    </div>
+}
+
+@code {
+    private List<Device> devices = [];
+    private List<AutomationRule> rules = [];
+
+    private AutomationRule? editingRule;
+    private Guid editorKey;
+    private Guid? confirmDelete;
+
+    private bool showEditor;
+    private bool busy;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        busy = true;
+        error = null;
+
+        try
+        {
+            devices = await MeshLink.GetDevicesAsync();
+            rules = await MeshLink.GetAutomationsAsync();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void CreateRule()
+    {
+        editingRule = null;
+        editorKey = Guid.NewGuid();
+        showEditor = true;
+    }
+
+    private void EditRule(AutomationRule rule)
+    {
+        editingRule = rule;
+        editorKey = Guid.NewGuid();
+        showEditor = true;
+    }
+
+    private void CloseEditor()
+    {
+        showEditor = false;
+        editingRule = null;
+    }
+
+    private async Task EditorSaved()
+    {
+        CloseEditor();
+        await LoadAsync();
+    }
+
+    private async Task ToggleRule(AutomationRule rule)
+    {
+        busy = true;
+        error = null;
+
+        try
+        {
+            await MeshLink.SetAutomationEnabledAsync(
+                rule.Id, !rule.Enabled);
+
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task DeleteRule(Guid id)
+    {
+        busy = true;
+        error = null;
+
+        try
+        {
+            await MeshLink.DeleteAutomationAsync(id);
+
+            confirmDelete = null;
+
+            if (editingRule?.Id == id)
+                CloseEditor();
+
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private string GetDeviceName(Guid id)
+    {
+        return devices.FirstOrDefault(d => d.Id == id)
+            ?.Name ?? "Unknown device";
+    }
+
+    private static string OperatorLabel(string op)
+    {
+        return op switch
+        {
+            "eq" => "==",
+            "neq" => "!=",
+            "gt" => ">",
+            "gte" => ">=",
+            "lt" => "<",
+            "lte" => "<=",
+            _ => op
+        };
+    }
+}

@@ -1,0 +1,272 @@
+﻿@using MeshLink.Dashboard.Models
+@using MeshLink.Dashboard.Services
+
+@inject MeshLinkService MeshLink
+
+@inject LiveUpdateService LiveUpdates
+@implements IDisposable
+
+<div class="border rounded p-3 mt-3">
+
+    <h5>Device settings</h5>
+
+    @if (configuration == null)
+    {
+        <p>Loading configuration...</p>
+    }
+    else
+    {
+        <div class="mb-3">
+            <label class="form-label">Device name</label>
+
+            <input class="form-control"
+                   maxlength="64"
+                   @bind="name" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">
+                Report interval (seconds)
+            </label>
+
+            <input class="form-control"
+                   type="number"
+                   min="1"
+                   max="3600"
+                   step="0.001"
+                   @bind="reportInterval" />
+        </div>
+
+        <div class="mb-3">
+            Configuration status:
+
+            <span class="badge @(configuration.Synchronized
+                                                    ? "bg-success"
+                                                    : "bg-warning text-dark")">
+
+                @(configuration.Synchronized
+                            ? "Synchronized"
+                            : "Pending")
+        </span>
+    </div>
+
+        <div class="d-flex gap-2">
+            <button class="btn btn-primary"
+                    disabled="@busy"
+                    @onclick="SaveConfiguration">
+                Save
+            </button>
+
+            <button class="btn btn-outline-secondary"
+                    disabled="@busy"
+                    @onclick="LoadConfiguration">
+                Refresh
+            </button>
+
+        @if (!confirmRemoval)
+            {
+                <button class="btn btn-outline-danger"
+                        disabled="@busy"
+                        @onclick="() => confirmRemoval = true">
+                    Remove device
+                </button>
+            }
+            else
+            {
+                <div class="alert alert-warning">
+                    This will remove the device and its stored data.
+                    The device must be paired again.
+                </div>
+
+                <button class="btn btn-danger"
+                        disabled="@busy"
+                        @onclick="RemoveDevice">
+                    Confirm removal
+                </button>
+
+                <button class="btn btn-secondary"
+                        disabled="@busy"
+                        @onclick="() => confirmRemoval = false">
+                    Cancel
+                </button>
+            }
+
+            <button class="btn btn-outline-secondary"
+                    @onclick="() => OnClose.InvokeAsync()">
+                Close
+            </button>
+        </div>
+
+        <hr />
+
+        <hr />
+
+        <h6>Device information</h6>
+
+        <div class="small">
+            <p>Model: @Device.Model</p>
+            <p>Firmware: @Device.FirmwareVersion</p>
+            <p>Hardware ID: @Device.HardwareId</p>
+            <p>UUID: @Device.Id</p>
+            <p>Revision: @configuration.Revision</p>
+            <p>Applied revision: @configuration.AppliedRevision</p>
+        </div>
+    }
+
+    @if (error != null)
+    {
+        <div class="alert alert-danger mt-3">
+            @error
+        </div>
+    }
+
+    @if (message != null)
+    {
+        <div class="alert alert-info mt-3">
+            @message
+        </div>
+    }
+
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public Device Device { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    [Parameter]
+    public EventCallback OnClose { get; set; }
+
+    private DeviceConfiguration? configuration;
+
+    private bool confirmRemoval;
+
+    private string name = "";
+    private decimal reportInterval = 5;
+
+    private bool busy;
+    private string? error;
+    private string? message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        LiveUpdates.ConfigurationUpdated += OnConfigurationUpdated;
+
+        await LoadConfiguration();
+    }
+
+    private async Task LoadConfiguration()
+    {
+        try
+        {
+            configuration =
+                await MeshLink.GetConfigurationAsync(Device.Id);
+
+            if (configuration != null)
+            {
+                name = configuration.Name;
+
+                reportInterval =
+                    configuration.ReportInterval / 1000m;
+            }
+
+            error = null;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+    }
+
+    private async Task SaveConfiguration()
+    {
+        if (string.IsNullOrWhiteSpace(name) ||
+            name.Length > 64 ||
+            reportInterval < 1 ||
+            reportInterval > 3600)
+        {
+            error = "Invalid configuration";
+            return;
+        }
+
+        busy = true;
+        error = null;
+        message = null;
+
+        try
+        {
+            await MeshLink.ConfigureAsync(
+                Device.Id,
+                name.Trim(),
+                (int)(reportInterval * 1000));
+
+            await LoadConfiguration();
+
+            await OnChanged.InvokeAsync();
+
+            message = configuration?.Synchronized == true
+                ? "Configuration synchronized"
+                : "Configuration saved. Awaiting synchronization.";
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task RemoveDevice()
+    {
+        busy = true;
+        error = null;
+
+        try
+        {
+            await MeshLink.RemoveDeviceAsync(Device.Id);
+
+            await OnChanged.InvokeAsync();
+
+            await OnClose.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task OnConfigurationUpdated(Guid uid)
+    {
+        if (uid != Device.Id)
+            return Task.CompletedTask;
+
+        return InvokeAsync(async () =>
+        {
+            try
+            {
+                configuration =
+                    await MeshLink.GetConfigurationAsync(uid);
+
+                StateHasChanged();
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                StateHasChanged();
+            }
+        });
+    }
+
+    public void Dispose()
+    {
+        LiveUpdates.ConfigurationUpdated -= OnConfigurationUpdated;
+    }
+}

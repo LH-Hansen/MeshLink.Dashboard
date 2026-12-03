@@ -1,0 +1,152 @@
+﻿@using System.Text.Json
+@using System.Globalization
+@using MeshLink.Dashboard.Models
+@using MeshLink.Dashboard.Services
+@inject MeshLinkService MeshLink
+
+<div class="border rounded p-3 mb-2">
+    <div class="text-muted small mb-2">
+        @Capability.Label
+    </div>
+
+    @if (Capability.Type == "boolean")
+    {
+        @if (IsWritable)
+        {
+            <button class="btn @(IsTrue ? "btn-success" : "btn-outline-secondary")"
+                    disabled="@(!IsOnline || busy)"
+                    @onclick="() => SendCommand(!IsTrue)">
+                @(HasValue ? (IsTrue ? "ON" : "OFF") : "Turn ON")
+            </button>
+        }
+        else
+        {
+            <span class="badge @(IsTrue ? "bg-success" : "bg-secondary")">
+                @(HasValue ? (IsTrue ? "True" : "False") : "Unknown")
+            </span>
+        }
+    }
+    else if (IsWritable &&
+    Capability.Type is ("number" or "integer" or "string"))
+    {
+        <div class="input-group">
+            <input class="form-control"
+                   @bind="inputValue"
+                   placeholder="@DisplayValue"
+                   disabled="@(!IsOnline || busy)" />
+
+            <button class="btn btn-primary"
+                    disabled="@(!IsOnline || busy)"
+                    @onclick="SubmitValue">
+                Set
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="fs-4 fw-semibold">
+            @DisplayValue
+            <small class="text-muted">@Capability.Unit</small>
+        </div>
+    }
+
+    @if (error != null)
+    {
+        <div class="text-danger small mt-2">
+            @error
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public Guid DeviceId { get; set; }
+
+    [Parameter, EditorRequired]
+    public Capability Capability { get; set; } = default!;
+
+    [Parameter]
+    public JsonElement Value { get; set; }
+
+    [Parameter]
+    public bool IsOnline { get; set; }
+
+    [Parameter]
+    public EventCallback OnChanged { get; set; }
+
+    private bool busy;
+    private string? error;
+    private string inputValue = "";
+
+    private bool IsWritable =>
+        Capability.Access is "write" or "read_write";
+
+    private bool HasValue =>
+        Value.ValueKind is not
+            (JsonValueKind.Undefined or JsonValueKind.Null);
+
+    private bool IsTrue =>
+        Value.ValueKind == JsonValueKind.True;
+
+    private string DisplayValue =>
+        HasValue ? Value.ToString() : "—";
+
+    private async Task SendCommand(object value)
+    {
+        busy = true;
+        error = null;
+
+        try
+        {
+            await MeshLink.SetAsync(
+                DeviceId, Capability.Key, value);
+
+            await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task SubmitValue()
+    {
+        switch (Capability.Type)
+        {
+            case "number":
+                if (double.TryParse(inputValue,
+                    NumberStyles.Float,
+                    CultureInfo.InvariantCulture,
+                    out double number) &&
+                    double.IsFinite(number))
+                {
+                    await SendCommand(number);
+                }
+                else
+                    error = "Invalid number";
+
+                break;
+
+            case "integer":
+                if (long.TryParse(inputValue,
+                    NumberStyles.Integer,
+                    CultureInfo.InvariantCulture,
+                    out long integer))
+                {
+                    await SendCommand(integer);
+                }
+                else
+                    error = "Invalid integer";
+
+                break;
+
+            case "string":
+                await SendCommand(inputValue);
+                break;
+        }
+    }
+}

@@ -1,0 +1,151 @@
+﻿@using MeshLink.Dashboard.Services
+@inject MeshLinkService MeshLink
+@implements IAsyncDisposable
+
+@inject LiveUpdateService LiveUpdates
+
+<button class="btn @(pairing ? "btn-danger" : "btn-success")"
+        disabled="@busy"
+        @onclick="TogglePairing">
+    @(pairing ? "Stop pairing" : "Pair device")
+</button>
+
+@if (pairing)
+{
+    <div class="alert alert-success mt-3">
+        <strong>Pairing mode enabled</strong>
+        <p class="mb-0">
+            Power on a MeshLink device to register it.
+        </p>
+    </div>
+}
+
+@if (error != null)
+{
+    <div class="alert alert-danger mt-3">
+        @error
+    </div>
+}
+
+@code {
+    [Parameter]
+    public EventCallback OnDevicesChanged { get; set; }
+
+    private bool pairing;
+    private bool busy;
+    private string? error;
+
+    private PeriodicTimer? timer;
+    private readonly CancellationTokenSource cancellation = new();
+
+    private Task? pollingTask;
+
+    protected override async Task OnInitializedAsync()
+    {
+        LiveUpdates.PairingChanged += OnPairingChanged;
+
+        try
+        {
+            pairing = await MeshLink.GetPairingStatusAsync();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+
+        timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        pollingTask = PollAsync();
+    }
+
+    private async Task TogglePairing()
+    {
+        busy = true;
+        error = null;
+
+        try
+        {
+            if (pairing)
+                await MeshLink.DisablePairingAsync();
+            else
+                await MeshLink.EnablePairingAsync();
+
+            pairing = await MeshLink.GetPairingStatusAsync();
+
+            await OnDevicesChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task PollAsync()
+    {
+        try
+        {
+            while (await timer!.WaitForNextTickAsync(
+                cancellation.Token))
+            {
+                await InvokeAsync(async () =>
+                {
+                    if (busy)
+                        return;
+
+                    try
+                    {
+                        bool wasPairing = pairing;
+
+                        pairing =
+                            await MeshLink.GetPairingStatusAsync();
+
+                        if (pairing || wasPairing)
+                            await OnDevicesChanged.InvokeAsync();
+
+                        error = null;
+                    }
+                    catch (Exception ex)
+                    {
+                        error = ex.Message;
+                    }
+
+                    StateHasChanged();
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        cancellation.Cancel();
+        timer?.Dispose();
+
+        if (pollingTask != null)
+            await pollingTask;
+
+        cancellation.Dispose();
+    }
+
+    private Task OnPairingChanged()
+    {
+        return InvokeAsync(async () =>
+        {
+            try
+            {
+                pairing = await MeshLink.GetPairingStatusAsync();
+                StateHasChanged();
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                StateHasChanged();
+            }
+        });
+    }
+}

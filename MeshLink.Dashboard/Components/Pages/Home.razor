@@ -1,0 +1,209 @@
+﻿@page "/"
+@rendermode InteractiveServer
+
+@using MeshLink.Dashboard.Models
+@using MeshLink.Dashboard.Services
+@using MeshLink.Dashboard.Components.Devices
+@inject LiveUpdateService LiveUpdates
+
+@implements IAsyncDisposable
+
+@inject MeshLinkService MeshLink
+
+<PageTitle>MeshLink</PageTitle>
+
+<div class="d-flex justify-content-between
+            align-items-center mb-4">
+
+    <h1>MeshLink Dashboard</h1>
+
+    <button class="btn btn-primary"
+            disabled="@loading"
+            @onclick="LoadDevices">
+        Refresh devices
+    </button>
+</div>
+
+<div class="mb-4">
+    <PairingControl OnDevicesChanged="@LoadDevices" />
+</div>
+
+@if (error != null)
+{
+    <div class="alert alert-danger">@error</div>
+}
+
+<div class="row mb-4">
+    <div class="col">
+        <div class="card p-3">
+            <small>Total devices</small>
+            <h2>@devices.Count</h2>
+        </div>
+    </div>
+
+    <div class="col">
+        <div class="card p-3">
+            <small>Online</small>
+            <h2 class="text-success">
+                @devices.Count(d => d.IsOnline == true)
+            </h2>
+        </div>
+    </div>
+
+    <div class="col">
+        <div class="card p-3">
+            <small>Offline</small>
+            <h2 class="text-danger">
+                @devices.Count(d => d.IsOnline == false)
+            </h2>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3">
+    @foreach (var device in devices)
+    {
+        <div class="col-md-6 col-xl-4" @key="device.Id">
+            <DeviceCard Device="@device"
+                        State="@GetState(device.Id)"
+                        OnChanged="@LoadDevices" />
+        </div>
+    }
+</div>
+
+@code {
+    private List<Device> devices = [];
+
+    private Dictionary<Guid, DeviceState> states = [];
+
+    private string? error;
+    private bool loading;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDevices();
+    }
+
+    private async Task LoadDevices()
+    {
+        if (loading)
+            return;
+
+        loading = true;
+        error = null;
+
+        try
+        {
+            var loadedDevices =
+                await MeshLink.GetDevicesAsync();
+
+            var loadedStates =
+                new Dictionary<Guid, DeviceState>();
+
+            foreach (var device in loadedDevices)
+            {
+                var state =
+                    await MeshLink.GetStateAsync(device.Id);
+
+                if (state != null)
+                {
+                    loadedStates[device.Id] = state;
+                    device.IsOnline = state.Online;
+                }
+            }
+
+            devices = loadedDevices;
+            states = loadedStates;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private DeviceState? GetState(Guid uid)
+    {
+        return states.TryGetValue(uid, out var state)
+            ? state
+            : null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        LiveUpdates.DeviceUpdated += HandleDeviceUpdated;
+        LiveUpdates.DevicesChanged += HandleDevicesChanged;
+        LiveUpdates.ConfigurationUpdated += HandleConfigurationUpdated;
+
+        try
+        {
+            await LiveUpdates.StartAsync();
+
+            await LoadDevices();
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+
+        StateHasChanged();
+    }
+
+    private Task HandleDeviceUpdated(Guid uid)
+    {
+        return InvokeAsync(async () =>
+        {
+            try
+            {
+                var state = await MeshLink.GetStateAsync(uid);
+
+                if (state != null)
+                {
+                    states[uid] = state;
+
+                    var device = devices.FirstOrDefault(
+                        d => d.Id == uid);
+
+                    if (device != null)
+                        device.IsOnline = state.Online;
+                }
+
+                StateHasChanged();
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                StateHasChanged();
+            }
+        });
+    }
+
+    private Task HandleDevicesChanged()
+    {
+        return InvokeAsync(async () =>
+        {
+            await LoadDevices();
+            StateHasChanged();
+        });
+    }
+
+    private Task HandleConfigurationUpdated(Guid uid)
+    {
+        return HandleDevicesChanged();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        LiveUpdates.DeviceUpdated -= HandleDeviceUpdated;
+        LiveUpdates.DevicesChanged -= HandleDevicesChanged;
+        LiveUpdates.ConfigurationUpdated -= HandleConfigurationUpdated;
+
+        return ValueTask.CompletedTask;
+    }
+}
